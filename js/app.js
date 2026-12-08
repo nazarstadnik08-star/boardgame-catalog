@@ -10,6 +10,34 @@ const STORE_NAME = 'games';
 const LEGACY_KEY = 'appItems';
 const MIGRATION_FLAG = 'games-migrated';
 
+const ROUTES = [
+    { path: '/', name: 'home' },
+    { path: '/owned', name: 'owned' },
+    { path: '/games/:id', name: 'detail' }
+];
+
+function currentPath() {
+    return location.hash.slice(1) || '/';
+}
+
+function matchRoute(path) {
+    const pathParts = path.split('/').filter(Boolean);
+    for (const route of ROUTES) {
+        const routeParts = route.path.split('/').filter(Boolean);
+        if (routeParts.length !== pathParts.length) continue;
+        const params = {};
+        const isMatch = routeParts.every((part, i) => {
+            if (part.startsWith(':')) {
+                params[part.slice(1)] = pathParts[i];
+                return true;
+            }
+            return part === pathParts[i];
+        });
+        if (isMatch) return { name: route.name, params };
+    }
+    return null;
+}
+
 function saveToLocalStorage(items) {
     localStorage.setItem(LEGACY_KEY, JSON.stringify(items));
 }
@@ -130,6 +158,8 @@ function mapApiGame(item, index) {
         id: item.id,
         title: item.title,
         completed: item.completed,
+        owned: false,
+        duration: null,
         minPlayers: 2,
         maxPlayers: 4 + (index % 3),
         genre: GENRES[index % GENRES.length],
@@ -138,7 +168,7 @@ function mapApiGame(item, index) {
 }
 
 const GameCard = {
-    props: ['title', 'minPlayers', 'maxPlayers', 'genre', 'description', 'color', 'completed', 'featured'],
+    props: ['id', 'title', 'minPlayers', 'maxPlayers', 'genre', 'description', 'color', 'completed', 'featured'],
     emits: ['filter', 'toggle', 'remove'],
     computed: {
         fitsFour() {
@@ -156,7 +186,7 @@ const GameCard = {
                 <div v-if="featured" class="featured-badge">⭐ Гра дня</div>
             </div>
             <div class="card-content">
-                <h3 class="game-title">{{ title }}</h3>
+                <h3 class="game-title"><a class="game-link" :href="'#/games/' + id">{{ title }}</a></h3>
                 <p class="game-description">{{ description }}</p>
                 <div class="card-meta">
                     <button type="button" class="genre-badge" @click="$emit('filter', genre)">
@@ -177,6 +207,7 @@ Vue.createApp({
     data() {
         return {
             games: [],
+            path: currentPath(),
             currentPlayers: '',
             selectedGenre: null,
             isLoading: false,
@@ -187,17 +218,34 @@ Vue.createApp({
                 title: '',
                 minPlayers: '',
                 maxPlayers: '',
-                genre: ''
+                genre: '',
+                duration: ''
             }
         };
     },
     computed: {
+        route() {
+            return matchRoute(this.path);
+        },
+        routeName() {
+            return this.route ? this.route.name : 'notfound';
+        },
+        isListView() {
+            return this.routeName === 'home' || this.routeName === 'owned';
+        },
+        detailGame() {
+            if (this.routeName !== 'detail') {
+                return null;
+            }
+            return this.games.find(game => String(game.id) === this.route.params.id) || null;
+        },
         visibleGames() {
             return this.games.filter(game => {
                 const matchesPlayers = this.currentPlayers === ''
                     || (Number(this.currentPlayers) >= game.minPlayers && Number(this.currentPlayers) <= game.maxPlayers);
                 const matchesGenre = this.selectedGenre === null || game.genre === this.selectedGenre;
-                return matchesPlayers && matchesGenre;
+                const matchesOwned = this.routeName !== 'owned' || game.owned === true;
+                return matchesPlayers && matchesGenre && matchesOwned;
             });
         },
         featuredId() {
@@ -210,7 +258,6 @@ Vue.createApp({
         }
     },
     methods: {
-
         describe(game) {
             if (game.description) {
                 return game.description;
@@ -218,6 +265,11 @@ Vue.createApp({
             return game.completed
                 ? 'Статус: партію в цю настільну гру вже зіграно.'
                 : 'Статус: гра ще в планах, партію не зіграно.';
+        },
+
+        onHashChange() {
+            this.path = currentPath();
+            window.scrollTo(0, 0);
         },
 
         async init() {
@@ -280,6 +332,7 @@ Vue.createApp({
             const minPlayers = Number(this.newGame.minPlayers);
             const maxPlayers = Number(this.newGame.maxPlayers);
             const genre = this.newGame.genre;
+            const duration = Number(this.newGame.duration) || null;
 
             if (title === '') {
                 this.formError = 'Назва гри не може складатися лише з пробілів';
@@ -296,6 +349,8 @@ Vue.createApp({
                     id: Date.now(),
                     title,
                     completed: false,
+                    owned: false,
+                    duration,
                     minPlayers,
                     maxPlayers,
                     genre,
@@ -312,7 +367,8 @@ Vue.createApp({
                 title: '',
                 minPlayers: '',
                 maxPlayers: '',
-                genre: ''
+                genre: '',
+                duration: ''
             };
             await this.reloadFromDB();
         },
@@ -320,6 +376,16 @@ Vue.createApp({
         async toggleCompleted(game) {
             try {
                 await updateItem({ ...game, completed: !game.completed });
+            } catch (error) {
+                this.reportStorageError(error);
+                return;
+            }
+            await this.reloadFromDB();
+        },
+
+        async toggleOwned(game) {
+            try {
+                await updateItem({ ...game, owned: !game.owned });
             } catch (error) {
                 this.reportStorageError(error);
                 return;
@@ -335,6 +401,9 @@ Vue.createApp({
                 return;
             }
             await this.reloadFromDB();
+            if (this.routeName === 'detail') {
+                location.hash = '#/';
+            }
         },
 
         filterByGenre(genre) {
@@ -342,6 +411,7 @@ Vue.createApp({
         }
     },
     mounted() {
+        window.addEventListener('hashchange', this.onHashChange);
         this.init();
     }
 }).mount('#app');

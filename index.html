@@ -13,85 +13,118 @@
     <header class="site-header">
         <h1>Каталог настільних ігор</h1>
         <nav>
-            <a href="#">Всі ігри</a>
-            <a href="#">Новинки</a>
-            <a href="#">Популярні</a>
+            <a href="#/">Всі ігри</a>
+            <a href="#/owned">Моя колекція</a>
         </nav>
     </header>
 
     <main id="app" class="layout">
-        <section class="filters">
-            <form class="filters-form" @submit.prevent="addGame">
-                <label for="game-title">Назва гри</label>
-                <input id="game-title" v-model="newGame.title" type="text" required>
+        <template v-if="isListView">
+            <section class="filters">
+                <form class="filters-form" @submit.prevent="addGame">
+                    <label for="game-title">Назва гри</label>
+                    <input id="game-title" v-model="newGame.title" type="text" required>
 
-                <label for="game-min">Мінімум гравців</label>
-                <input id="game-min" v-model.number="newGame.minPlayers" type="number" min="1" required>
+                    <label for="game-min">Мінімум гравців</label>
+                    <input id="game-min" v-model.number="newGame.minPlayers" type="number" min="1" required>
 
-                <label for="game-max">Максимум гравців</label>
-                <input id="game-max" v-model.number="newGame.maxPlayers" type="number" min="1" required>
+                    <label for="game-max">Максимум гравців</label>
+                    <input id="game-max" v-model.number="newGame.maxPlayers" type="number" min="1" required>
 
-                <label for="game-genre">Жанр</label>
-                <select id="game-genre" v-model="newGame.genre" required>
-                    <option value="">Оберіть жанр</option>
-                    <option value="Стратегія">Стратегія</option>
-                    <option value="Сімейна">Сімейна</option>
-                    <option value="Паті-гейм">Паті-гейм</option>
-                </select>
+                    <label for="game-genre">Жанр</label>
+                    <select id="game-genre" v-model="newGame.genre" required>
+                        <option value="">Оберіть жанр</option>
+                        <option value="Стратегія">Стратегія</option>
+                        <option value="Сімейна">Сімейна</option>
+                        <option value="Паті-гейм">Паті-гейм</option>
+                    </select>
 
-                <p class="form-error" role="alert">{{ formError }}</p>
-                <button type="submit" class="filter-btn">Додати гру</button>
-            </form>
+                    <label for="game-duration">Тривалість, хв (необов'язково)</label>
+                    <input id="game-duration" v-model.number="newGame.duration" type="number" min="1">
 
-            <div class="filters-form">
-                <label for="players-filter">Фільтр за кількістю гравців</label>
-                <select id="players-filter" v-model="currentPlayers">
-                    <option value="">Усі</option>
-                    <option value="2">2</option>
-                    <option value="3">3</option>
-                    <option value="4">4</option>
-                    <option value="5">5</option>
-                    <option value="6">6</option>
-                </select>
+                    <p class="form-error" role="alert">{{ formError }}</p>
+                    <button type="submit" class="filter-btn">Додати гру</button>
+                </form>
 
-                <button type="button" class="filter-btn" :disabled="isLoading" @click="refreshGames">
-                    Оновити
-                </button>
+                <div class="filters-form">
+                    <label for="players-filter">Фільтр за кількістю гравців</label>
+                    <select id="players-filter" v-model="currentPlayers">
+                        <option value="">Усі</option>
+                        <option value="2">2</option>
+                        <option value="3">3</option>
+                        <option value="4">4</option>
+                        <option value="5">5</option>
+                        <option value="6">6</option>
+                    </select>
+
+                    <button type="button" class="filter-btn" :disabled="isLoading" @click="refreshGames">
+                        Оновити
+                    </button>
+                </div>
+            </section>
+
+            <div class="status-bar">
+                <p class="games-count">Ігор: {{ visibleGames.length }}</p>
+
+                <p v-if="routeName === 'owned'" class="status-message">Моя колекція: ігри, позначені як «у колекції»</p>
+
+                <div v-if="selectedGenre" class="active-genre-filter">
+                    <span>Обраний жанр: <strong>{{ selectedGenre }}</strong></span>
+                    <button type="button" class="reset-genre-btn" @click="selectedGenre = null">
+                        Скинути жанр ✕
+                    </button>
+                </div>
+
+                <p v-if="isLoading" class="status-message">Завантаження...</p>
+                <p v-if="apiError" class="form-error" role="alert">{{ apiError }}</p>
+                <p v-if="storageError" class="form-error" role="alert">{{ storageError }}</p>
             </div>
+
+            <transition-group name="card" tag="section" class="cards">
+                <game-card
+                    v-for="game in visibleGames"
+                    :key="game.id"
+                    :id="game.id"
+                    :title="game.title"
+                    :min-players="game.minPlayers"
+                    :max-players="game.maxPlayers"
+                    :genre="game.genre"
+                    :description="describe(game)"
+                    :color="game.color"
+                    :completed="game.completed"
+                    :featured="game.id === featuredId"
+                    @filter="filterByGenre"
+                    @toggle="toggleCompleted(game)"
+                    @remove="deleteGame(game)"
+                ></game-card>
+            </transition-group>
+        </template>
+
+        <section v-else-if="routeName === 'detail'" class="detail-card">
+            <template v-if="detailGame">
+                <h2 class="game-title">{{ detailGame.title }}</h2>
+                <p>Гравців: {{ detailGame.minPlayers }}–{{ detailGame.maxPlayers }}</p>
+                <p>Тривалість: {{ detailGame.duration ? detailGame.duration + ' хв' : 'не вказано' }}</p>
+                <p>Жанр: {{ detailGame.genre }}</p>
+                <p>Статус: {{ detailGame.completed ? 'Вже зіграно' : 'Ще не зіграно' }}</p>
+                <p>У колекції: {{ detailGame.owned ? 'так' : 'ні' }}</p>
+                <p>{{ describe(detailGame) }}</p>
+
+                <div class="detail-actions">
+                    <button type="button" class="filter-btn" @click="toggleCompleted(detailGame)">Змінити статус «зіграно»</button>
+                    <button type="button" class="filter-btn" @click="toggleOwned(detailGame)">Змінити «у колекції»</button>
+                    <button type="button" class="delete-btn" @click="deleteGame(detailGame)">Видалити</button>
+                </div>
+            </template>
+            <p v-else>Гру не знайдено.</p>
+
+            <a href="#/" class="back-link">← До каталогу</a>
         </section>
 
-        <div class="status-bar">
-            <p class="games-count">Ігор: {{ visibleGames.length }}</p>
-
-            <div v-if="selectedGenre" class="active-genre-filter">
-                <span>Обраний жанр: <strong>{{ selectedGenre }}</strong></span>
-                <button type="button" class="reset-genre-btn" @click="selectedGenre = null">
-                    Скинути жанр ✕
-                </button>
-            </div>
-
-            <p v-if="isLoading" class="status-message">Завантаження...</p>
-            <p v-if="apiError" class="form-error" role="alert">{{ apiError }}</p>
-            <p v-if="storageError" class="form-error" role="alert">{{ storageError }}</p>
-        </div>
-
-        <transition-group name="card" tag="section" class="cards">
-            <game-card
-                v-for="game in visibleGames"
-                :key="game.id"
-                :title="game.title"
-                :min-players="game.minPlayers"
-                :max-players="game.maxPlayers"
-                :genre="game.genre"
-                :description="describe(game)"
-                :color="game.color"
-                :completed="game.completed"
-                :featured="game.id === featuredId"
-                @filter="filterByGenre"
-                @toggle="toggleCompleted(game)"
-                @remove="deleteGame(game)"
-            ></game-card>
-        </transition-group>
+        <section v-else class="detail-card">
+            <h2 class="game-title">Сторінку не знайдено</h2>
+            <a href="#/" class="back-link">← До каталогу</a>
+        </section>
     </main>
 </body>
 </html>
