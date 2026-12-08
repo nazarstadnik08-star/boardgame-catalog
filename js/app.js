@@ -1,12 +1,145 @@
-// Обрано Vue 3 через CDN, оскільки він підключається одним тегом без збірки та забезпечує зручну реактивність і декларативний рендер.
-
 const API_URL = 'https://jsonplaceholder.typicode.com/todos?userId=1';
 const CARD_COLORS = ['4f46e5', '7c3aed', '38bdf8', 'f59e0b', '10b981'];
 const GENRES = ['Стратегія', 'Сімейна', 'Паті-гейм'];
+const STORAGE_ERROR_TEXT = 'Збережені ігри недоступні: браузер не дає доступу до сховища (можливо, приватний режим). Зміни не збережуться.';
+
+const DB_NAME = 'BoardGamesDB';
+const DB_VERSION = 1;
+const STORE_NAME = 'games';
+
+const LEGACY_KEY = 'appItems';
+const MIGRATION_FLAG = 'games-migrated';
+
+function saveToLocalStorage(items) {
+    localStorage.setItem(LEGACY_KEY, JSON.stringify(items));
+}
+
+function loadFromLocalStorage() {
+    try {
+        const raw = localStorage.getItem(LEGACY_KEY);
+        return raw ? JSON.parse(raw) : [];
+    } catch (error) {
+        console.error('Пошкоджені дані в localStorage:', error);
+        return [];
+    }
+}
+
+function openDB() {
+    return new Promise((resolve, reject) => {
+        if (!('indexedDB' in window)) {
+            reject(new Error('IndexedDB недоступна у цьому браузері'));
+            return;
+        }
+
+        const request = indexedDB.open(DB_NAME, DB_VERSION);
+
+        request.onupgradeneeded = (event) => {
+            const db = event.target.result;
+            if (!db.objectStoreNames.contains(STORE_NAME)) {
+                db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+            }
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+}
+
+let dbPromise = null;
+
+function getDB() {
+    if (!dbPromise) {
+        dbPromise = openDB().catch((error) => {
+            dbPromise = null;
+            throw error;
+        });
+    }
+    return dbPromise;
+}
+
+async function addItem(item) {
+    return putItem(item);
+}
+
+async function updateItem(item) {
+    return putItem(item);
+}
+
+async function putItem(item) {
+    const db = await getDB();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).put(item);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+    });
+}
+
+async function getAllItems() {
+    const db = await getDB();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const request = tx.objectStore(STORE_NAME).getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+}
+
+async function deleteItem(id) {
+    const db = await getDB();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+    });
+}
+
+async function migrateFromLocalStorage() {
+    if (localStorage.getItem(MIGRATION_FLAG) === 'true') {
+        return;
+    }
+
+    const existing = await getAllItems();
+    if (existing.length === 0) {
+        const legacy = loadFromLocalStorage().filter(item => item && item.id !== undefined);
+        for (const item of legacy) {
+            await addItem(item);
+        }
+    }
+
+    localStorage.setItem(MIGRATION_FLAG, 'true');
+}
+
+async function addMissingGames(items) {
+    if (items.length === 0) {
+        return;
+    }
+
+    const existingIds = new Set((await getAllItems()).map(item => item.id));
+    for (const item of items) {
+        if (!existingIds.has(item.id)) {
+            await addItem(item);
+        }
+    }
+}
+
+function mapApiGame(item, index) {
+    return {
+        id: item.id,
+        title: item.title,
+        completed: item.completed,
+        minPlayers: 2,
+        maxPlayers: 4 + (index % 3),
+        genre: GENRES[index % GENRES.length],
+        color: CARD_COLORS[index % CARD_COLORS.length]
+    };
+}
 
 const GameCard = {
     props: ['title', 'minPlayers', 'maxPlayers', 'genre', 'description', 'color', 'completed'],
-    emits: ['filter'],
+    emits: ['filter', 'toggle', 'remove'],
     computed: {
         fitsFour() {
             return 4 >= this.minPlayers && 4 <= this.maxPlayers;
@@ -28,10 +161,11 @@ const GameCard = {
                     <button type="button" class="genre-badge" @click="$emit('filter', genre)">
                         🏷️ {{ genre }}
                     </button>
-                    <span class="game-status" :class="completed ? 'played' : 'not-played'">
+                    <button type="button" class="game-status game-status-btn" :class="completed ? 'played' : 'not-played'" @click="$emit('toggle')">
                         {{ completed ? '✅ Вже зіграно' : '🎲 Ще не зіграно' }}
-                    </span>
+                    </button>
                 </div>
+                <button type="button" class="delete-btn" @click="$emit('remove')">Видалити</button>
             </div>
         </article>
     `
@@ -46,6 +180,7 @@ Vue.createApp({
             selectedGenre: null,
             isLoading: false,
             apiError: '',
+            storageError: '',
             formError: '',
             newGame: {
                 title: '',
@@ -66,10 +201,26 @@ Vue.createApp({
         }
     },
     methods: {
-        async loadGames() {
+
+        describe(game) {
+            if (game.description) {
+                return game.description;
+            }
+            return game.completed
+                ? 'Статус: партію в цю настільну гру вже зіграно.'
+                : 'Статус: гра ще в планах, партію не зіграно.';
+        },
+
+        async init() {
+            await this.loadStoredGames();
+            await this.refreshGames();
+        },
+
+        async refreshGames() {
             this.isLoading = true;
             this.apiError = '';
 
+            let seeds = [];
             try {
                 const response = await fetch(API_URL);
 
@@ -78,27 +229,42 @@ Vue.createApp({
                 }
 
                 const data = await response.json();
-
-                this.games = data.map((item, index) => ({
-                    id: item.id,
-                    title: item.title,
-                    completed: item.completed,
-                    minPlayers: 2,
-                    maxPlayers: 4 + (index % 3),
-                    genre: GENRES[index % GENRES.length],
-                    description: item.completed
-                        ? 'Статус: партію в цю настільну гру вже зіграно.'
-                        : 'Статус: гра ще в планах, партію не зіграно.',
-                    color: CARD_COLORS[index % CARD_COLORS.length]
-                }));
+                seeds = data.map(mapApiGame);
             } catch (error) {
-                this.apiError = 'Не вдалося завантажити каталог ігор. Перевірте підключення до мережі та спробуйте ще раз.';
+                this.apiError = 'Не вдалося оновити каталог з API. Показано збережені ігри.';
                 console.error('Помилка завантаження даних:', error);
-            } finally {
-                this.isLoading = false;
+            }
+
+            await this.loadStoredGames(seeds);
+            this.isLoading = false;
+        },
+
+        async loadStoredGames(seeds = []) {
+            try {
+                await migrateFromLocalStorage();
+                await addMissingGames(seeds);
+            } catch (error) {
+                this.reportStorageError(error);
+                return;
+            }
+            await this.reloadFromDB();
+        },
+
+        async reloadFromDB() {
+            try {
+                this.games = await getAllItems();
+                this.storageError = '';
+            } catch (error) {
+                this.reportStorageError(error);
             }
         },
-        addGame() {
+
+        reportStorageError(error) {
+            this.storageError = STORAGE_ERROR_TEXT;
+            console.error('Помилка IndexedDB:', error);
+        },
+
+        async addGame() {
             this.formError = '';
 
             const title = this.newGame.title.trim();
@@ -116,16 +282,22 @@ Vue.createApp({
                 return;
             }
 
-            this.games.push({
-                id: Date.now(),
-                title,
-                completed: false,
-                minPlayers,
-                maxPlayers,
-                genre,
-                description: 'Нову гру додано користувачем. Опис ще не заповнено.',
-                color: '64748b'
-            });
+            try {
+                await addItem({
+                    id: Date.now(),
+                    title,
+                    completed: false,
+                    minPlayers,
+                    maxPlayers,
+                    genre,
+                    description: 'Нову гру додано користувачем. Опис ще не заповнено.',
+                    color: '64748b'
+                });
+            } catch (error) {
+                this.formError = 'Не вдалося зберегти гру. Спробуйте ще раз.';
+                this.reportStorageError(error);
+                return;
+            }
 
             this.newGame = {
                 title: '',
@@ -133,12 +305,34 @@ Vue.createApp({
                 maxPlayers: '',
                 genre: ''
             };
+            await this.reloadFromDB();
         },
+
+        async toggleCompleted(game) {
+            try {
+                await updateItem({ ...game, completed: !game.completed });
+            } catch (error) {
+                this.reportStorageError(error);
+                return;
+            }
+            await this.reloadFromDB();
+        },
+
+        async deleteGame(game) {
+            try {
+                await deleteItem(game.id);
+            } catch (error) {
+                this.reportStorageError(error);
+                return;
+            }
+            await this.reloadFromDB();
+        },
+
         filterByGenre(genre) {
             this.selectedGenre = this.selectedGenre === genre ? null : genre;
         }
     },
     mounted() {
-        this.loadGames();
+        this.init();
     }
 }).mount('#app');

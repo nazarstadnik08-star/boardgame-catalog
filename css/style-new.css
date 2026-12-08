@@ -327,3 +327,24 @@ img {
 .reset-genre-btn:hover {
     background-color: #cbd5e1;
 }
+
+.game-status-btn {
+    border: none;
+    font-family: inherit;
+    cursor: pointer;
+}
+
+.delete-btn {
+    margin-top: 0.75rem;
+    background: none;
+    color: #E63946;
+    border: 1px solid #E63946;
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.delete-btn:hover {
+    background-color: #fee2e2;
+}

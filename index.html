@@ -54,7 +54,7 @@
                     <option value="6">6</option>
                 </select>
 
-                <button type="button" class="filter-btn" :disabled="isLoading" @click="loadGames">
+                <button type="button" class="filter-btn" :disabled="isLoading" @click="refreshGames">
                     Оновити
                 </button>
             </div>
@@ -72,6 +72,7 @@
 
             <p v-if="isLoading" class="status-message">Завантаження...</p>
             <p v-if="apiError" class="form-error" role="alert">{{ apiError }}</p>
+            <p v-if="storageError" class="form-error" role="alert">{{ storageError }}</p>
         </div>
 
         <section class="cards">
@@ -82,10 +83,12 @@
                 :min-players="game.minPlayers"
                 :max-players="game.maxPlayers"
                 :genre="game.genre"
-                :description="game.description"
+                :description="describe(game)"
                 :color="game.color"
                 :completed="game.completed"
                 @filter="filterByGenre"
+                @toggle="toggleCompleted(game)"
+                @remove="deleteGame(game)"
             ></game-card>
         </section>
     </main>
