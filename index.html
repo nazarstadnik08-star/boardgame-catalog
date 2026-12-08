@@ -75,7 +75,7 @@
             <p v-if="storageError" class="form-error" role="alert">{{ storageError }}</p>
         </div>
 
-        <section class="cards">
+        <transition-group name="card" tag="section" class="cards">
             <game-card
                 v-for="game in visibleGames"
                 :key="game.id"
@@ -86,11 +86,12 @@
                 :description="describe(game)"
                 :color="game.color"
                 :completed="game.completed"
+                :featured="game.id === featuredId"
                 @filter="filterByGenre"
                 @toggle="toggleCompleted(game)"
                 @remove="deleteGame(game)"
             ></game-card>
-        </section>
+        </transition-group>
     </main>
 </body>
 </html>

@@ -138,7 +138,7 @@ function mapApiGame(item, index) {
 }
 
 const GameCard = {
-    props: ['title', 'minPlayers', 'maxPlayers', 'genre', 'description', 'color', 'completed'],
+    props: ['title', 'minPlayers', 'maxPlayers', 'genre', 'description', 'color', 'completed', 'featured'],
     emits: ['filter', 'toggle', 'remove'],
     computed: {
         fitsFour() {
@@ -149,10 +149,11 @@ const GameCard = {
         }
     },
     template: `
-        <article class="game-card" :class="{ fits: fitsFour }" :data-players="minPlayers + '-' + maxPlayers">
+        <article class="game-card" :class="{ fits: fitsFour, 'is-featured': featured }" :data-players="minPlayers + '-' + maxPlayers">
             <div class="card-image-wrapper">
                 <img :src="imageUrl" :alt="title">
                 <div class="player-badge">👥 {{ minPlayers }}-{{ maxPlayers }} гравців</div>
+                <div v-if="featured" class="featured-badge">⭐ Гра дня</div>
             </div>
             <div class="card-content">
                 <h3 class="game-title">{{ title }}</h3>
@@ -198,6 +199,14 @@ Vue.createApp({
                 const matchesGenre = this.selectedGenre === null || game.genre === this.selectedGenre;
                 return matchesPlayers && matchesGenre;
             });
+        },
+        featuredId() {
+            const unplayed = this.visibleGames.filter(game => !game.completed);
+            if (unplayed.length === 0) {
+                return null;
+            }
+            const dayNumber = Math.floor(Date.now() / 86400000);
+            return unplayed[dayNumber % unplayed.length].id;
         }
     },
     methods: {
