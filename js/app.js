@@ -1,6 +1,4 @@
-const API_URL = 'https://jsonplaceholder.typicode.com/todos?userId=1';
-const CARD_COLORS = ['4f46e5', '7c3aed', '38bdf8', 'f59e0b', '10b981'];
-const GENRES = ['Стратегія', 'Сімейна', 'Паті-гейм'];
+const API_URL = '/api/games';
 const STORAGE_ERROR_TEXT = 'Збережені ігри недоступні: браузер не дає доступу до сховища (можливо, приватний режим). Зміни не збережуться.';
 
 const DB_NAME = 'BoardGamesDB';
@@ -153,20 +151,6 @@ async function addMissingGames(items) {
     }
 }
 
-function mapApiGame(item, index) {
-    return {
-        id: item.id,
-        title: item.title,
-        completed: item.completed,
-        owned: false,
-        duration: null,
-        minPlayers: 2,
-        maxPlayers: 4 + (index % 3),
-        genre: GENRES[index % GENRES.length],
-        color: CARD_COLORS[index % CARD_COLORS.length]
-    };
-}
-
 const GameCard = {
     props: ['id', 'title', 'minPlayers', 'maxPlayers', 'genre', 'description', 'color', 'completed', 'featured'],
     emits: ['filter', 'toggle', 'remove'],
@@ -290,9 +274,9 @@ Vue.createApp({
                 }
 
                 const data = await response.json();
-                seeds = data.map(mapApiGame);
+                seeds = data;
             } catch (error) {
-                this.apiError = 'Не вдалося оновити каталог з API. Показано збережені ігри.';
+                this.apiError = 'Не вдалося отримати дані з сервера. Перевірте, що запущено node server.js. Показано збережені ігри.';
                 console.error('Помилка завантаження даних:', error);
             }
 
